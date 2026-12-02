@@ -1,0 +1,16 @@
+{
+  "sha256": {
+    "code/data.py": "39ac62969876ad545044a20c86745b8793a680f332116bd58b7a6a09d81084d4",
+    "code/diagnostics.py": "7474ea6563b354f81f7746a0809a556fa966b9f40f18ec5f5552fbf6d385df32",
+    "code/evaluate.py": "43a339a30756519a1a35e9d8e38310f30f82d7411c44d442441cbbba9c9b9749",
+    "code/networks/__init__.py": "85c7cedba3b4be93ff6b7f172a17c2bbc251de3477dcbd6dfadc7892eae3c946",
+    "code/networks/vnet_ds.py": "e1a657b0cb1bc3b539872d1ddce0abffe7b33a36571070f27daa8afc1eb92b7a",
+    "code/objectives.py": "a0e66a9ceaa4dcc71e86c38120438a88bf0356b3c578c3cf5665c67d3c1f5dfb",
+    "code/test.py": "e1ac5ea472893e39d0620def62c918877262e138674bc264da6507d2333ef378",
+    "code/train.py": "6823012ab7dde440b3a6afe02820d9d25cdf0dbfa4ecb1f71fbd2564ef20d89d",
+    "requirements.txt": "e3581b215fd844ad3b4ed5e38097c6a03b187b4ec482495682cd465426466091",
+    "scripts/launch.py": "55bc36da970d6c50f6e4063e8b05b01ec61dae61e1228702d495217fe80ca438",
+    "scripts/report.py": "2c8eb86ccda8f7618c7d07d2febad3972b8bf4af6cb2498a5e8236c290922ae6"
+  },
+  "source": "/aita_data/home/aita_duanxuelong/Baseline/MT_DS_DICE"
+}
