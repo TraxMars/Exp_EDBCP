@@ -1,0 +1,29 @@
+Exp_EDBCP Step 1 acceptance
+
+CPU only | /aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python | torch 2.9.1+cu126
+
+1. PASS Baseline 5-step regression
+iter 1: sup=0.7605838775634766, pl=0.5140424966812134, grad=279.1301574707031
+iter 2: sup=0.8023343086242676, pl=0.5516989231109619, grad=207.34600830078125
+iter 3: sup=0.7643318176269531, pl=0.49562498927116394, grad=119.53089141845703
+iter 4: sup=0.7343206405639648, pl=0.5498448014259338, grad=47.051605224609375
+iter 5: sup=0.7115298509597778, pl=0.5333920121192932, grad=60.271087646484375
+Validation JSONL and diagnostics identical; VNet SHA256 unchanged.
+
+2. PASS Weighted objective and zero-weight masking
+All-ones max difference 5.96e-08; masked change in loss and gradients 0.
+
+3. PASS Bidirectional alignment and weak input preservation
+Both [5, 5, 7] cuboids matched image, label and voxel weight sources; weak input and global RNG unchanged.
+
+4. PASS Hidden unlabeled GT isolation
+Both modes matched losses, gradients and updated weights for all 124 parameter tensors.
+
+5. PASS NSD at 2 voxels
+Identical 1.0, shift by 1 1.0, shift by 5 0.5000, either surface empty 0.0.
+
+6. PASS 4-step CPU integration and checkpoint resume
+strong_only: 4 steps, validation at 2/4, three test reports with NSD, endpoint weights match checkpoint and aug_rng resumes bit-for-bit.
+strong_bcp: 4 steps, validation at 2/4, three test reports with NSD, endpoint weights match checkpoint and aug_rng resumes bit-for-bit.
+
+Result: 6/6 PASS
