@@ -6,6 +6,8 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from diagnostics import boundary_band
+
 
 VIEWS = ((), (2,), (3,), (4,))
 
@@ -78,13 +80,23 @@ def compute_debias_weights(p_bar, disagreement, entropy, mode, u_mix_weight, con
         uncertainty, gamma = entropy, entropy_gamma
     else:
         raise ValueError(f"Unknown debias weighting mode: {mode}")
-    r_hard = confident.float() * torch.exp(-gamma * uncertainty)
-    r_soft = (1.0 - r_hard) * (1.0 - uncertainty)
+    reliability = torch.exp(-gamma * uncertainty)
+    r_hard = confident.float() * reliability
+    r_soft = (~confident).float() * reliability
 
     high_disagreement = disagreement > 0.05
+    pseudo = p_bar.argmax(dim=1)
+    foreground = pseudo == 1
+    band = boundary_band(pseudo, radius=2)
+    foreground_count, band_count = foreground.sum(), band.sum()
+    # Empty masks yield 0/0 (NaN) without synchronizing a CUDA scalar to the host.
     stats = dict(r_hard_mean=r_hard.mean(), r_soft_mean=r_soft.mean(),
                  disagreement_mean=disagreement.mean(), entropy_mean=entropy.mean(),
                  zone1_frac=(confident & ~high_disagreement).float().mean(),
                  zone2_frac=high_disagreement.float().mean(),
-                 zone3_frac=(~confident & ~high_disagreement).float().mean())
+                 zone3_frac=(~confident & ~high_disagreement).float().mean(),
+                 fg_r_hard_mean=(r_hard * foreground).sum() / foreground_count,
+                 band_r_hard_mean=(r_hard * band).sum() / band_count,
+                 band_r_soft_mean=(r_soft * band).sum() / band_count,
+                 band_disagreement_mean=(disagreement * band).sum() / band_count)
     return u_mix_weight * r_hard, u_mix_weight * r_soft, stats

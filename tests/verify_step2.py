@@ -2,6 +2,7 @@
 import argparse
 import concurrent.futures
 import copy
+import csv
 import hashlib
 import math
 import os
@@ -19,6 +20,7 @@ import verify_step1 as step1
 from verify_step1 import assert_bits_equal, load_checkpoint, make_la, read_json, rows, run_args, training
 
 import train
+from diagnostics import boundary_band
 from equivariant import VIEWS, compute_debias_weights, equivariant_teacher_predict
 from objectives import weighted_deep_ce_dice, weighted_deep_ce_kl_dice
 from perturb_mix import apply_mix_soft_targets, build_bidirectional_mix
@@ -28,6 +30,7 @@ PROJECT = step1.PROJECT
 REPORT = PROJECT / "tests/outputs/step2_acceptance.txt"
 MODES = tuple(train.DEBIAS_MODES)
 PATCHES = {"LA": (112, 112, 80), "Pancreas": (96, 96, 96)}
+LOCAL_FIELDS = ("fg_r_hard_mean", "band_r_hard_mean", "band_r_soft_mean", "band_disagreement_mean")
 
 
 def step1_regression(_work):
@@ -105,34 +108,97 @@ def bn_and_rng(_work):
 def check_cli(work):
     base = ["train.py", "--dataset", "LA", "--output_dir", str(work)]
     for mode, expected in (("strong_bcp_eq", 4), ("strong_bcp_ent", 1)):
-        with mock.patch.object(sys, "argv", [*base, "--train_mode", mode]):
-            assert train.arguments().eq_views == expected
-    with mock.patch.object(sys, "argv", [*base, "--train_mode", "strong_bcp_ent", "--eq_views", "4"]):
-        with mock.patch.object(sys, "stderr"):
-            try:
-                train.arguments()
-            except SystemExit as error:
-                assert error.code == 2
-            else:
-                raise AssertionError("Entropy control incorrectly accepted four views")
+        for flags, chosen in (([], expected), (["--eq_views", "1"], 1), (["--eq_views", "4"], 4)):
+            with mock.patch.object(sys, "argv", [*base, "--train_mode", mode, *flags]):
+                assert train.arguments().eq_views == chosen
+
+
+def reliability_gates():
+    confidence = torch.tensor([[[[0.98, 0.95, 0.60]]]])
+    p = torch.stack((1 - confidence, confidence), dim=1)
+    jsd = torch.tensor([[[[0.0, 0.25, 0.0]]]])
+    entropy = torch.tensor([[[[0.15, 0.29, 0.97]]]])
+    for mode, uncertainty, gamma in (("dual_gate", jsd, 10), ("entropy", entropy, 2)):
+        hard, soft, stats = compute_debias_weights(p, jsd, entropy, mode, 0.5, 0.85, 10, 2)
+        reliability = torch.exp(-gamma * uncertainty)
+        assert_bits_equal(2 * (hard + soft), reliability)
+        assert_bits_equal(2 * hard[..., :2], reliability[..., :2])
+        assert_bits_equal(2 * soft[..., 2:], reliability[..., 2:])
+        assert torch.count_nonzero(soft[..., :2]).item() == torch.count_nonzero(hard[..., 2:]).item() == 0
+        for key in ("zone1_frac", "zone2_frac", "zone3_frac"):
+            assert math.isclose(float(stats[key]), 1 / 3, rel_tol=1e-6)
+        if mode == "dual_gate":
+            assert math.isclose(float(2 * hard[..., 1]), math.exp(-2.5), rel_tol=1e-6)
+
+    hard, soft, _ = compute_debias_weights(p, jsd, entropy, "dual_gate", 1.0, 0.0, 0.0, 2)
+    assert_bits_equal(hard, torch.ones_like(hard))
+    assert_bits_equal(soft, torch.zeros_like(soft))
+
+    foreground_prob = torch.full((1, 8, 8, 8), 0.03)
+    foreground_prob[:, 2:6, 2:6, 2:6] = 0.9
+    foreground_prob[:, 3:5, 3:5, 3:5] = 0.6
+    p = torch.stack((1 - foreground_prob, foreground_prob), dim=1)
+    jsd = torch.linspace(0, 0.4, foreground_prob.numel()).reshape_as(foreground_prob)
+    hard, soft, stats = compute_debias_weights(p, jsd, jsd, "dual_gate", 1.0, 0.85, 10, 2)
+    pseudo = p.argmax(dim=1)
+    band = boundary_band(pseudo, radius=2)
+    expected = (hard[pseudo == 1].mean(), hard[band].mean(), soft[band].mean(), jsd[band].mean())
+    for key, value in zip(LOCAL_FIELDS, expected, strict=True):
+        torch.testing.assert_close(stats[key], value)
+    background = torch.zeros_like(foreground_prob)
+    p = torch.stack((1 - background, background), dim=1)
+    _, _, stats = compute_debias_weights(p, jsd, jsd, "dual_gate", 1.0, 0.85, 10, 2)
+    assert all(stats[key].ndim == 0 and math.isnan(float(stats[key])) for key in LOCAL_FIELDS)
+
+
+def assert_same_objective(reference, changed, logits):
+    for left, right in zip(reference, changed, strict=True):
+        assert_bits_equal(left, right)
+    gradients = torch.autograd.grad(reference[0], logits)
+    changed_gradients = torch.autograd.grad(changed[0], logits)
+    for left, right in zip(gradients, changed_gradients, strict=True):
+        assert_bits_equal(left, right)
+    return max(gradient.abs().max().item() for gradient in gradients)
+
+
+def pooling_regressions():
+    def heads(logits):
+        return [logits.view(1, 2, 1, 1, 1).expand(1, 2, size, size, size).clone().requires_grad_()
+                for size in (1, 2, 4, 8)]
+
+    hard = torch.ones(1, 8, 8, 8)
+    hard[:, ::2, ::2, ::2] = 0.0
+    targets = hard.long()
+    uniform = torch.full((1, 2, 8, 8, 8), 0.5)
+    hard_logits = heads(torch.tensor([-20.0, 20.0]))
+    zero = torch.zeros_like(hard)
+    hard_reference = weighted_deep_ce_kl_dice(hard_logits, targets, hard, uniform, zero)
+    for output in hard_logits:
+        _, _, dice, ce, _ = weighted_deep_ce_kl_dice([output], targets, hard, uniform, zero)
+        assert float(ce) < 1e-6 and abs(float(dice.detach())) < 1e-6
+    hard_changed = weighted_deep_ce_kl_dice(hard_logits, torch.ones_like(targets), hard, uniform, zero)
+    assert_same_objective(hard_reference, hard_changed, hard_logits)
+
+    soft = torch.full_like(hard, 0.5)
+    soft[..., ::2] = 0.0
+    active_prob = torch.tensor([0.1, 0.9])
+    p_soft = torch.where(soft[:, None] > 0, active_prob.view(1, 2, 1, 1, 1),
+                         torch.tensor([0.99, 0.01]).view(1, 2, 1, 1, 1))
+    soft_logits = heads(active_prob.log())
+    soft_reference = weighted_deep_ce_kl_dice(soft_logits, targets, zero, p_soft, soft)
+    for output in soft_logits:
+        _, _, _, _, kl = weighted_deep_ce_kl_dice([output], targets, zero, p_soft, soft)
+        assert float(kl) < 1e-6
+    changed_prob = torch.where(soft[:, None] > 0, p_soft, p_soft.flip((1,)))
+    soft_changed = weighted_deep_ce_kl_dice(soft_logits, targets, zero, changed_prob, soft)
+    max_gradient = assert_same_objective(soft_reference, soft_changed, soft_logits)
+    assert max_gradient < 1e-6
+    return float(hard_reference[3]), float(hard_reference[2].detach()), float(soft_reference[4]), max_gradient
 
 
 def weights_and_objective(work):
     check_cli(work)
-    confidence = torch.tensor([[[[0.98, 0.52, 0.60]]]])
-    p = torch.stack((1 - confidence, confidence), dim=1)
-    jsd = torch.tensor([[[[0.0, 0.79, 0.0]]]])
-    entropy = torch.tensor([[[[0.15, 0.95, 0.85]]]])
-    hard, soft, stats = compute_debias_weights(p, jsd, entropy, "dual_gate", 0.5, 0.85, 10, 2)
-    torch.testing.assert_close(2 * hard.flatten(), torch.tensor([1.0, 0.0, 0.0]))
-    torch.testing.assert_close(2 * soft.flatten(), torch.tensor([0.0, 0.21, 1.0]))
-    for key in ("zone1_frac", "zone2_frac", "zone3_frac"):
-        assert math.isclose(float(stats[key]), 1 / 3, rel_tol=1e-6)
-    hard_ent, soft_ent, _ = compute_debias_weights(p, jsd, entropy, "entropy", 0.5, 0.85, 10, 2)
-    expected_hard = torch.tensor([math.exp(-2 * 0.15), 0.0, 0.0])
-    torch.testing.assert_close(2 * hard_ent.flatten(), expected_hard)
-    torch.testing.assert_close(2 * soft_ent.flatten(), (1 - expected_hard) * (1 - entropy.flatten()))
-
+    reliability_gates()
     rng = torch.Generator().manual_seed(88)
     labels = torch.randint(2, (2, 8, 8, 8), generator=rng)
     logits = [torch.randn(2, 2, n, n, n, generator=rng, requires_grad=True) for n in (1, 2, 4, 8)]
@@ -150,8 +216,11 @@ def weights_and_objective(work):
     torch.testing.assert_close(p_mix.sum(dim=1), torch.ones_like(soft))
 
     original = weighted_deep_ce_dice(logits, labels, hard)
-    hard_only = weighted_deep_ce_kl_dice(logits, labels, hard, pseudo, torch.zeros_like(soft))
-    max_error = max(abs(float(left.detach() - right.detach())) for left, right in zip(original, hard_only[:3]))
+    # With identical classes throughout a pooling cell, area and nearest hard targets agree.
+    homogeneous = labels[:, :1, :1, :1].expand_as(labels)
+    nearest = weighted_deep_ce_dice(logits, homogeneous, hard)
+    hard_only = weighted_deep_ce_kl_dice(logits, homogeneous, hard, pseudo, torch.zeros_like(soft))
+    max_error = max(abs(float(left.detach() - right.detach())) for left, right in zip(nearest, hard_only[:3]))
     assert max_error < 1e-6
     for optional in ((None, soft), (pseudo, None)):
         fallback = weighted_deep_ce_kl_dice(logits, labels, hard, *optional)
@@ -167,10 +236,7 @@ def weights_and_objective(work):
     reference = weighted_deep_ce_kl_dice(logits, labels, hard, pseudo, soft)
     changed = weighted_deep_ce_kl_dice(logits, torch.where(masked, 1 - labels, labels), hard,
                                        torch.where(masked[:, None], pseudo.flip((1,)), pseudo), soft)
-    for left, right in zip(reference, changed, strict=True):
-        assert_bits_equal(left, right)
-    for left, right in zip(torch.autograd.grad(reference[0], logits), torch.autograd.grad(changed[0], logits), strict=True):
-        assert_bits_equal(left, right)
+    assert_same_objective(reference, changed, logits)
     assert not reference[3].requires_grad and not reference[4].requires_grad
     torch.testing.assert_close(reference[1], reference[3] + reference[4])
 
@@ -183,7 +249,11 @@ def weights_and_objective(work):
     assert math.isclose(float(toy_ce), -math.log(0.75) / 1.5, rel_tol=1e-6)
     assert math.isclose(float(toy_kl), 0.5 * (0.5 * math.log(0.5 / 0.75) + 0.5 * math.log(0.5 / 0.25)) / 1.5,
                         rel_tol=1e-6)
-    return f"Three zones, entropy control, L masking and shared normalization passed. Zero-soft error {max_error:g}; masked loss and gradient error 0."
+    ce, dice, kl, max_gradient = pooling_regressions()
+    return ("Both reliability splits, three zones, four-view entropy CLI and pseudo-local statistics passed.\n"
+            f"Four-scale pooling: hard CE {ce:g}, hard Dice loss {dice:g}, soft KL {kl:.3g}, "
+            f"max soft gradient {max_gradient:.3g}. Masked target edits changed loss and gradients by 0 bits.\n"
+            f"Legacy fallback matched bit-for-bit. Zero-soft error on homogeneous cells {max_error:.3g}.")
 
 
 def gt_isolation(work):
@@ -205,7 +275,8 @@ def cpu_resume(work):
         pass
 
     for mode, views in zip(MODES, (4, 1), strict=True):
-        output = work / mode
+        run_root = work / mode
+        output = run_root / "seed_42" / "LA_8l"
         last_path = output / "last_checkpoint.pth"
         saves = 0
 
@@ -232,6 +303,14 @@ def cpu_resume(work):
         assert checkpoint["iteration"] == 2 and not (output / "final_student.pth").exists()
         saved_rng = checkpoint.pop("aug_rng")
         del checkpoint
+
+        log_path = output / "debias_metrics.csv"
+        legacy_rows = rows(log_path) if views == 1 else []
+        if legacy_rows:
+            with log_path.open("w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=train.BASE_DEBIAS_FIELDS, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(legacy_rows)
 
         entry, exit_states, teacher_calls = [], [], []
 
@@ -268,12 +347,18 @@ def cpu_resume(work):
         diagnostics = rows(output / "diagnostics.csv")
         assert [int(row["iteration"]) for row in diagnostics] == [2, 4]
         assert all(math.isnan(float(row["ce_gt_in"])) for row in diagnostics)
-        logs = rows(output / "debias_metrics.csv")
+        logs = rows(log_path)
         assert [int(row["iteration"]) for row in logs] == [1, 2, 3, 4]
         assert list(logs[0]) == list(train.DEBIAS_FIELDS)
+        assert tuple(logs[0])[-4:] == LOCAL_FIELDS
         for row in logs:
             value = float(row["view0_err_gt_band"])
             assert math.isfinite(value) if int(row["iteration"]) % 2 == 0 else math.isnan(value)
+        for row, legacy_row in zip(logs, legacy_rows):
+            assert all(row[key] == legacy_row[key] for key in train.BASE_DEBIAS_FIELDS)
+            assert all(row[key] == "" for key in LOCAL_FIELDS)
+        for row in logs[len(legacy_rows):]:
+            assert all(math.isnan(value) or 0 <= value <= 1 for value in map(float, (row[key] for key in LOCAL_FIELDS)))
         if views == 1:
             assert all(float(row["disagreement_mean"]) == 0.0 for row in logs)
             for row, probe in zip(logs[1::2], diagnostics, strict=True):
@@ -282,7 +367,22 @@ def cpu_resume(work):
             test = read_json(output / name)
             for result in (test if name == "test_metrics.json" else test["nms0"], test["nms1"]):
                 assert all(math.isfinite(result[key]) for key in step1.METRICS)
-        details.append(f"{mode}: checkpoint 2→4, bit-identical aug_rng restoration, three NSD test reports.")
+        legacy = run_root / "seed_42" / "legacy"
+        legacy.mkdir()
+        (legacy / "config.json").write_text("{}\n")
+        summary = run_root / "report.md"
+        result = subprocess.run([sys.executable, "-B", str(PROJECT / "scripts/report.py"), "--root", str(run_root),
+                                 "--output", str(summary)], cwd=PROJECT, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = summary.read_text()
+        title = "### LA_8l: debias metrics, median per phase"
+        assert report.index(title) > report.index("### LA_8l: diagnostics, median per phase")
+        assert "### legacy: debias metrics" not in report
+        section = report.split(title, 1)[1].split("\n## ", 1)[0]
+        assert "0k–2k | 2k–6k | 6k–10k | 10k–15k" in section and "| nan |" not in section
+        assert all(f"| {key} |" in section for key in LOCAL_FIELDS)
+        details.append(f"{mode}: checkpoint 2→4, bit-identical aug_rng restoration, three NSD test reports and phase medians.")
+    details.append("Old debias rows preserved with blank local values; runs without a debias CSV had no debias section.")
     return "\n".join(details)
 
 
@@ -355,13 +455,16 @@ def gpu_case(dataset):
         debias = rows(output / "debias_metrics.csv")
         assert len(debias) == len(diagnostics) == 3
         for row, probe, metric in zip(debias, diagnostics, metrics, strict=True):
-            assert all(math.isfinite(float(row[key])) for key in train.DEBIAS_FIELDS[:-1])
-            assert all(0 <= float(row[key]) <= 1 for key in train.DEBIAS_FIELDS[3:-1])
+            assert tuple(row)[-4:] == LOCAL_FIELDS
+            assert all(math.isfinite(float(row[key])) for key in train.BASE_DEBIAS_FIELDS[:-1])
+            assert all(0 <= float(row[key]) <= 1 for key in train.BASE_DEBIAS_FIELDS[3:-1])
+            assert all(math.isnan(value) or 0 <= value <= 1 for value in map(float, (row[key] for key in LOCAL_FIELDS)))
             view0_error = float(row["view0_err_gt_band"])
             assert math.isnan(view0_error) if float(probe["gt_band_fraction"]) == 0 else 0 <= view0_error <= 1
             assert math.isclose(sum(float(row[f"zone{i}_frac"]) for i in (1, 2, 3)), 1, rel_tol=1e-6)
             assert min(float(row[key]) for key in ("hard_ce", "soft_kl")) >= 0
-            assert math.isclose(float(row["hard_ce"]) + float(row["soft_kl"]), float(metric["pl_ce"]), rel_tol=1e-6)
+            assert math.isclose(float(row["hard_ce"]) + float(row["soft_kl"]), float(metric["pl_ce"]),
+                                rel_tol=1e-6, abs_tol=1e-7)
         assert any(float(row["disagreement_mean"]) > 0 for row in debias)
         peak = max(float(row["peak_memory_mib"]) for row in metrics)
         assert peak > 0
@@ -370,7 +473,7 @@ def gpu_case(dataset):
     time_list = ", ".join(f"{value:.3f}" for value in seconds)
     return (f"{dataset} {patch}, GPU {os.environ.get('CUDA_VISIBLE_DEVICES', '0')}: peak {peak:.1f} MiB, "
             f"step times {time_list} s (labeled forward through EMA), mean JSD by step {jsd}. "
-            "CPU/CUDA RNG isolation, checkpoint, finite losses/gradients and debias logs verified.")
+            "CPU/CUDA RNG isolation, checkpoint, finite losses/gradients and local debias logs verified.")
 
 
 def run_gpu(devices):
@@ -421,7 +524,7 @@ def main():
              ("Debias gates, soft mixing and joint objective", weights_and_objective),
              ("Hidden unlabeled GT isolation", gt_isolation),
              ("4-step CPU integration and resume", cpu_resume))
-    lines = ["Exp_EDBCP Step 2A acceptance", f"SSL29 | {sys.executable} | torch {torch.__version__}"]
+    lines = ["Exp_EDBCP Step 2A-fix acceptance", f"SSL29 | {sys.executable} | torch {torch.__version__}"]
     failures = 0
     with tempfile.TemporaryDirectory(prefix="edbcp_step2_cpu_") as temporary:
         for index, (name, test) in enumerate(tests, start=1):

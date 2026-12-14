@@ -36,8 +36,10 @@ PROJECT = Path(__file__).resolve().parents[1]
 DEBIAS_MODES = {"strong_bcp_eq": "dual_gate", "strong_bcp_ent": "entropy"}
 BCP_MODES = ("strong_bcp", *DEBIAS_MODES)
 DEBIAS_DEFAULTS = dict(eq_views=4, conf_thresh=0.85, disagree_gamma=10.0, entropy_gamma=2.0)
-DEBIAS_FIELDS = ("iteration", "hard_ce", "soft_kl", "r_hard_mean", "r_soft_mean", "disagreement_mean",
-                 "entropy_mean", "zone1_frac", "zone2_frac", "zone3_frac", "view0_err_gt_band")
+BASE_DEBIAS_FIELDS = ("iteration", "hard_ce", "soft_kl", "r_hard_mean", "r_soft_mean", "disagreement_mean",
+                      "entropy_mean", "zone1_frac", "zone2_frac", "zone3_frac", "view0_err_gt_band")
+DEBIAS_FIELDS = (*BASE_DEBIAS_FIELDS, "fg_r_hard_mean", "band_r_hard_mean", "band_r_soft_mean",
+                 "band_disagreement_mean")
 
 
 def arguments():
@@ -75,12 +77,8 @@ def arguments():
             parser.error("Require 0 <= mix_ratio <= 1")
         if not math.isfinite(args.u_mix_weight) or args.u_mix_weight < 0:
             parser.error("Require a finite, nonnegative u_mix_weight")
-    if args.train_mode == "strong_bcp_ent":
-        if args.eq_views not in (None, 1):
-            parser.error("strong_bcp_ent requires --eq_views 1")
-        args.eq_views = 1
-    elif args.eq_views is None:
-        args.eq_views = DEBIAS_DEFAULTS["eq_views"]
+    if args.eq_views is None:
+        args.eq_views = 1 if args.train_mode == "strong_bcp_ent" else DEBIAS_DEFAULTS["eq_views"]
     if args.train_mode in DEBIAS_MODES:
         if not 0 <= args.conf_thresh <= 1:
             parser.error("Require 0 <= conf_thresh <= 1")
@@ -99,6 +97,21 @@ def worker_init(worker_id):
     seed = torch.initial_seed() % 2**32
     random.seed(seed)
     np.random.seed(seed)
+
+
+def extend_debias_csv(path):
+    if not path.is_file():
+        return
+    temporary = path.with_suffix(".csv.tmp")
+    with path.open(newline="") as source:
+        reader = csv.DictReader(source)
+        if reader.fieldnames != list(BASE_DEBIAS_FIELDS):
+            return
+        with temporary.open("w", newline="") as destination:
+            writer = csv.DictWriter(destination, fieldnames=DEBIAS_FIELDS)
+            writer.writeheader()
+            writer.writerows(reader)
+    temporary.replace(path)
 
 
 def train(args):
@@ -181,8 +194,10 @@ def train(args):
     fields = ["iteration", "loss_supervised", "ce", "dice", "loss_pl", "pl_ce", "pl_dice",
               "consistency_weight", "loss_total", "gradient_norm", "lr", "peak_memory_mib", "elapsed_seconds",
               "data_wait_seconds"]
-    debias_log = ((args.output_dir / "debias_metrics.csv").open("a", newline="", buffering=1)
-                  if debias_mode else nullcontext())
+    debias_path = args.output_dir / "debias_metrics.csv"
+    if debias_mode and checkpoint is not None:
+        extend_debias_csv(debias_path)
+    debias_log = debias_path.open("a", newline="", buffering=1) if debias_mode else nullcontext()
     with (args.output_dir / "training_metrics.csv").open("a", newline="", buffering=1) as handle, \
             (args.output_dir / "diagnostics.csv").open("a", newline="", buffering=1) as diagnostics_handle, \
             debias_log as debias_handle:

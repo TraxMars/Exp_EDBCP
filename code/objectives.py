@@ -40,37 +40,42 @@ def weighted_deep_ce_dice(outputs, full_targets, full_weights):
 
 def weighted_deep_ce_kl_dice(outputs, full_targets, full_hard_weights, full_soft_targets=None,
                              full_soft_weights=None):
-    """Combine hard CE and soft KL with one denominator, and use hard weights for Dice."""
+    """Pool the weighted targets for each head and share a denominator across CE and KL."""
     if full_soft_targets is None or full_soft_weights is None:
         loss, ce, dice = weighted_deep_ce_dice(outputs, full_targets, full_hard_weights)
         return loss, ce, dice, ce.detach(), torch.zeros_like(ce)
 
+    num_classes = outputs[0].shape[1]
     hard_weights = full_hard_weights[:, None].float().clamp_min(0)
     soft_weights = full_soft_weights[:, None].float().clamp_min(0)
-    targets = full_targets[:, None].masked_fill(hard_weights == 0, 0).float()
-    # A coarse voxel may pool active and inactive sites. Give inactive soft targets a fixed
-    # normalized target before pooling so masked values cannot affect losses or gradients.
-    soft_targets = full_soft_targets.detach().float().masked_fill(soft_weights == 0, 0.5)
+    weighted_hard_targets = F.one_hot(full_targets.long(), num_classes=num_classes).movedim(-1, 1).float()
+    weighted_hard_targets = weighted_hard_targets * hard_weights
+    weighted_soft_targets = full_soft_targets.detach().float() * soft_weights
     ce_kl_terms, dice_terms, hard_ce_terms, soft_kl_terms = [], [], [], []
     for output in outputs:
         size = output.shape[2:]
-        target = F.interpolate(targets, size=size, mode="nearest")[:, 0].long()
-        hard = F.interpolate(hard_weights, size=size, mode="area")[:, 0]
+        hard_class_w = F.interpolate(weighted_hard_targets, size=size, mode="area")
+        hard = hard_class_w.sum(dim=1)
         soft = F.interpolate(soft_weights, size=size, mode="area")[:, 0]
-        p_ref = F.interpolate(soft_targets, size=size, mode="area").clamp_min_(1e-6)
+        soft_num = F.interpolate(weighted_soft_targets, size=size, mode="area")
+        p_ref = torch.where(soft[:, None] > 0, soft_num / soft[:, None].clamp_min(1e-12),
+                            torch.full_like(soft_num, 1.0 / num_classes))
+        p_ref = p_ref.clamp_min(1e-6)
+        p_ref = p_ref / p_ref.sum(dim=1, keepdim=True)
 
-        ce_voxels = hard * F.cross_entropy(output, target, reduction="none")
         log_p_student = F.log_softmax(output.float(), dim=1)
-        kl_voxels = soft * (p_ref * (p_ref.log() - log_p_student)).sum(dim=1).clamp_min_(0.0)
+        ce_voxels = -(hard_class_w * log_p_student).sum(dim=1)
+        kl_voxels = soft * (p_ref * (p_ref.log() - log_p_student)).sum(dim=1)
         denominator = hard.sum() + soft.sum() + 1e-8
         ce_kl_terms.append((ce_voxels + kl_voxels).sum() / denominator)
         hard_ce_terms.append(ce_voxels.detach().sum() / denominator.detach())
-        soft_kl_terms.append(kl_voxels.detach().sum() / denominator.detach())
+        soft_kl_terms.append((kl_voxels.detach().sum() / denominator.detach()).clamp_min(0.0))
 
-        weighted_foreground = hard * output.softmax(dim=1)[:, 1]
-        intersection = 2 * (weighted_foreground * target).sum() + 1e-8
-        dice_denominator = weighted_foreground.sum() + (hard * target).sum() + 1e-8
-        dice_terms.append(1 - intersection / dice_denominator)
+        p_fg = log_p_student[:, 1].exp()
+        w_fg = hard_class_w[:, 1]
+        intersection = 2.0 * (w_fg * p_fg).sum() + 1e-8
+        dice_denominator = (hard * p_fg).sum() + w_fg.sum() + 1e-8
+        dice_terms.append(1.0 - intersection / dice_denominator)
     ce_kl, dice = torch.stack(ce_kl_terms).mean(), torch.stack(dice_terms).mean()
     return (ce_kl + dice) / 2, ce_kl, dice, torch.stack(hard_ce_terms).mean(), torch.stack(soft_kl_terms).mean()
 

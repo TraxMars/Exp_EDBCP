@@ -115,13 +115,14 @@ def seed_table(rows):
     return lines
 
 
-def diagnostics_table(runs):
-    """Median of each diagnostics.csv column per phase, pooled over seeds."""
-    rows = [row for _, run in runs for row in read_csv(run / "diagnostics.csv")]
+def diagnostics_table(runs, filename="diagnostics.csv"):
+    """Median of each CSV column per phase, pooled over seeds."""
+    rows = [row for _, run in runs for row in read_csv(run / filename)]
+    kind = "diagnostic" if filename == "diagnostics.csv" else "debias metric"
     if not rows:
-        return ["No diagnostics.csv found.", ""]
+        return [f"No {filename} found.", ""]
     columns = list(dict.fromkeys(column for row in rows for column in row if column != "iteration"))
-    lines = ["| diagnostic | " + " | ".join(f"{start // 1000}k–{end // 1000}k" for start, end in PHASES) + " |",
+    lines = [f"| {kind} | " + " | ".join(f"{start // 1000}k–{end // 1000}k" for start, end in PHASES) + " |",
              "|---" * (len(PHASES) + 1) + "|"]
     for column in columns:
         cells = []
@@ -131,7 +132,7 @@ def diagnostics_table(runs):
             value = median(values)
             cells.append("—" if value is None else f"{value:.4f}")
         lines.append(f"| {column} | " + " | ".join(cells) + " |")
-    return lines + ["", f"{len(rows)} diagnostic rows from {len(runs)} seed(s); phases are (start, end] iterations.", ""]
+    return lines + ["", f"{len(rows)} {kind} rows from {len(runs)} seed(s); phases are (start, end] iterations.", ""]
 
 
 def main():
@@ -155,6 +156,10 @@ def main():
         rows = [(seed, run_metrics(run)) for seed, run in sorted(seeds)]
         lines += [f"## {name}", ""] + seed_table(rows) + ["", f"### {name}: diagnostics, median per phase", ""]
         lines += diagnostics_table(sorted(seeds))
+        debias_runs = [(seed, run) for seed, run in sorted(seeds) if (run / "debias_metrics.csv").is_file()]
+        if debias_runs:
+            lines += [f"### {name}: debias metrics, median per phase", ""]
+            lines += diagnostics_table(debias_runs, "debias_metrics.csv")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines))
     print(f"Wrote {args.output}")
