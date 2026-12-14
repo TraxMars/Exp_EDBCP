@@ -1,0 +1,30 @@
+Exp_EDBCP Step 2A acceptance
+
+SSL29 | /aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python | torch 2.9.1+cu126
+
+1. PASS Step 1 regression and backbone digest
+Step 1 acceptance 6/6 PASS. VNet SHA256 e1a657b0cb1bc3b539872d1ddce0abffe7b33a36571070f27daa8afc1eb92b7a.
+
+2. PASS Flip alignment and normalized JSD
+All D/H/W coordinates aligned. Exact-equivariant JSD 0, conflicting JSD 0.858559.
+
+3. PASS BN single commit and RNG isolation
+29 BN3d layers committed once. View 0 and caller CPU RNG matched bit-for-bit.
+
+4. PASS Debias gates, soft mixing and joint objective
+Three zones, entropy control, L masking and shared normalization passed. Zero-soft error 0; masked loss and gradient error 0.
+
+5. PASS Hidden unlabeled GT isolation
+Both modes matched losses, gradients and updated weights for all 124 parameter tensors.
+
+6. PASS 4-step CPU integration and resume
+strong_bcp_eq: checkpoint 2→4, bit-identical aug_rng restoration, three NSD test reports.
+strong_bcp_ent: checkpoint 2→4, bit-identical aug_rng restoration, three NSD test reports.
+
+CPU result: 6/6 PASS
+
+7. PASS Three full-size CUDA steps per dataset
+LA 112×112×80, GPU 4: peak 5394.7 MiB, step times 7.137, 0.879, 0.595 s (labeled forward through EMA), mean JSD by step 0.052518, 0.062726, 0.059397. CPU/CUDA RNG isolation, checkpoint, finite losses/gradients and debias logs verified.
+Pancreas 96×96×96, GPU 2: peak 4774.8 MiB, step times 1.747, 0.301, 0.302 s (labeled forward through EMA), mean JSD by step 0.053470, 0.057763, 0.059220. CPU/CUDA RNG isolation, checkpoint, finite losses/gradients and debias logs verified.
+
+Result: 7/7 PASS

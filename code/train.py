@@ -6,6 +6,7 @@ strong Student inputs, or strongly augmented bidirectional copy-paste.
 The GPU is chosen by the caller through CUDA_VISIBLE_DEVICES (scripts/launch.py sets it).
 """
 import argparse
+from contextlib import nullcontext
 import copy
 import csv
 import json
@@ -22,14 +23,21 @@ import torch
 from torch.utils.data import DataLoader
 
 from data import SPECS, VolumeDataset, TwoStreamBatchSampler
-from diagnostics import boundary_diagnostics, gradient_diagnostics, labeled_band_ce
+from diagnostics import boundary_band, boundary_diagnostics, gradient_diagnostics, labeled_band_ce, masked_mean
+from equivariant import compute_debias_weights, equivariant_teacher_predict
 from evaluate import ducisc_line, evaluate
 from networks import VNetDS
-from objectives import pseudo_label_consistency, supervised_loss, update_ema, weighted_deep_ce_dice
-from perturb_mix import DEFAULT_MIX_RATIO, build_bidirectional_mix, strong_intensity_augment
+from objectives import (pseudo_label_consistency, supervised_loss, update_ema, weighted_deep_ce_dice,
+                        weighted_deep_ce_kl_dice)
+from perturb_mix import DEFAULT_MIX_RATIO, apply_mix_soft_targets, build_bidirectional_mix, strong_intensity_augment
 
 
 PROJECT = Path(__file__).resolve().parents[1]
+DEBIAS_MODES = {"strong_bcp_eq": "dual_gate", "strong_bcp_ent": "entropy"}
+BCP_MODES = ("strong_bcp", *DEBIAS_MODES)
+DEBIAS_DEFAULTS = dict(eq_views=4, conf_thresh=0.85, disagree_gamma=10.0, entropy_gamma=2.0)
+DEBIAS_FIELDS = ("iteration", "hard_ce", "soft_kl", "r_hard_mean", "r_soft_mean", "disagreement_mean",
+                 "entropy_mean", "zone1_frac", "zone2_frac", "zone3_frac", "view0_err_gt_band")
 
 
 def arguments():
@@ -39,9 +47,12 @@ def arguments():
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument("--labelnum", type=int)
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
-    parser.add_argument("--train_mode", choices=["baseline", "strong_only", "strong_bcp"], default="baseline")
+    parser.add_argument("--train_mode", choices=("baseline", "strong_only", *BCP_MODES), default="baseline")
     parser.add_argument("--mix_ratio", type=float, default=DEFAULT_MIX_RATIO)
     parser.add_argument("--u_mix_weight", type=float, default=0.5)
+    parser.add_argument("--eq_views", type=int, choices=(1, 4))
+    for name in ("conf_thresh", "disagree_gamma", "entropy_gamma"):
+        parser.add_argument(f"--{name}", type=float, default=DEBIAS_DEFAULTS[name])
     for name, default in (("seed", 42), ("batch_size", 4), ("labeled_bs", 2), ("max_iterations", 15000),
                           ("warmup_iterations", 2000), ("base_lr", 0.01), ("ema_decay", 0.99),
                           ("consistency", 0.3), ("num_workers", 2), ("cpu_threads", 4), ("log_interval", 10),
@@ -57,13 +68,24 @@ def arguments():
     args = parser.parse_args()
     if not 0 < args.labeled_bs < args.batch_size:
         parser.error("Require 0 < labeled_bs < batch_size")
-    if args.train_mode == "strong_bcp":
+    if args.train_mode in BCP_MODES:
         if (args.batch_size, args.labeled_bs) != (4, 2):
-            parser.error("strong_bcp requires --batch_size 4 --labeled_bs 2")
+            parser.error(f"{args.train_mode} requires --batch_size 4 --labeled_bs 2")
         if not 0 <= args.mix_ratio <= 1:
             parser.error("Require 0 <= mix_ratio <= 1")
         if not math.isfinite(args.u_mix_weight) or args.u_mix_weight < 0:
             parser.error("Require a finite, nonnegative u_mix_weight")
+    if args.train_mode == "strong_bcp_ent":
+        if args.eq_views not in (None, 1):
+            parser.error("strong_bcp_ent requires --eq_views 1")
+        args.eq_views = 1
+    elif args.eq_views is None:
+        args.eq_views = DEBIAS_DEFAULTS["eq_views"]
+    if args.train_mode in DEBIAS_MODES:
+        if not 0 <= args.conf_thresh <= 1:
+            parser.error("Require 0 <= conf_thresh <= 1")
+        if not all(math.isfinite(gamma) and gamma >= 0 for gamma in (args.disagree_gamma, args.entropy_gamma)):
+            parser.error("Require finite, nonnegative disagree_gamma and entropy_gamma")
     return args
 
 
@@ -83,10 +105,12 @@ def train(args):
     checkpoint = None
     if args.resume:
         checkpoint = torch.load(args.resume, map_location="cpu", weights_only=False)
-        restored = dict(train_mode="baseline", mix_ratio=DEFAULT_MIX_RATIO, u_mix_weight=0.5)
+        restored = dict(train_mode="baseline", mix_ratio=DEFAULT_MIX_RATIO, u_mix_weight=0.5, **DEBIAS_DEFAULTS)
         restored.update(checkpoint["config"]["args"], resume=args.resume)
         args = argparse.Namespace(**restored)
         args.data_root, args.output_dir = Path(args.data_root), Path(args.output_dir)
+    debias_mode = DEBIAS_MODES.get(args.train_mode)
+    use_bcp = args.train_mode in BCP_MODES
     spec = SPECS[args.dataset]
     args.data_root = args.data_root.resolve()
     root = args.data_root / spec["directory"]
@@ -157,11 +181,18 @@ def train(args):
     fields = ["iteration", "loss_supervised", "ce", "dice", "loss_pl", "pl_ce", "pl_dice",
               "consistency_weight", "loss_total", "gradient_norm", "lr", "peak_memory_mib", "elapsed_seconds",
               "data_wait_seconds"]
+    debias_log = ((args.output_dir / "debias_metrics.csv").open("a", newline="", buffering=1)
+                  if debias_mode else nullcontext())
     with (args.output_dir / "training_metrics.csv").open("a", newline="", buffering=1) as handle, \
-            (args.output_dir / "diagnostics.csv").open("a", newline="", buffering=1) as diagnostics_handle:
+            (args.output_dir / "diagnostics.csv").open("a", newline="", buffering=1) as diagnostics_handle, \
+            debias_log as debias_handle:
         metrics, diagnostics = csv.DictWriter(handle, fieldnames=fields), None
         if handle.tell() == 0:
             metrics.writeheader()
+        if debias_handle is not None:
+            debias_metrics = csv.DictWriter(debias_handle, fieldnames=DEBIAS_FIELDS)
+            if debias_handle.tell() == 0:
+                debias_metrics.writeheader()
         while iteration < args.max_iterations:
             student.train()
             teacher.train()
@@ -176,15 +207,29 @@ def train(args):
                 if args.train_mode == "baseline":
                     unlabeled_outputs = student(x_u_weak, deepsup=True)
                 loss_sup, ce, dice = supervised_loss(supervised_outputs, labels)
-                with torch.no_grad():
-                    teacher_outputs = teacher(x_u_weak, deepsup=True)
-                if args.train_mode == "strong_bcp":
-                    y_u_pseudo = teacher_outputs[-1].detach().argmax(dim=1)
-                    u_weight = torch.full_like(y_u_pseudo, args.u_mix_weight, dtype=torch.float32)
-                    x_mix, y_mix, w_mix, _ = build_bidirectional_mix(
+                if debias_mode:
+                    p_bar, y_u_pseudo, disagreement, entropy, view0_probs = equivariant_teacher_predict(
+                        teacher, x_u_weak, args.eq_views, args.seed, iteration)
+                    u_weight, w_soft, debias_stats = compute_debias_weights(
+                        p_bar, disagreement, entropy, debias_mode, args.u_mix_weight, args.conf_thresh,
+                        args.disagree_gamma, args.entropy_gamma)
+                else:
+                    with torch.no_grad():
+                        teacher_outputs = teacher(x_u_weak, deepsup=True)
+                if use_bcp:
+                    if not debias_mode:
+                        y_u_pseudo = teacher_outputs[-1].detach().argmax(dim=1)
+                        u_weight = torch.full_like(y_u_pseudo, args.u_mix_weight, dtype=torch.float32)
+                    x_mix, y_mix, w_mix, masks = build_bidirectional_mix(
                         x_l, labels, x_u_weak, y_u_pseudo, u_weight, args.mix_ratio, aug_rng)
+                    if debias_mode:
+                        p_soft_mix, w_soft_mix = apply_mix_soft_targets(p_bar, w_soft, masks)
                     mixed_outputs = student(strong_intensity_augment(x_mix, aug_rng), deepsup=True)
-                    loss_pl, pl_ce, pl_dice = weighted_deep_ce_dice(mixed_outputs, y_mix, w_mix)
+                    if debias_mode:
+                        loss_pl, pl_ce, pl_dice, hard_ce, soft_kl = weighted_deep_ce_kl_dice(
+                            mixed_outputs, y_mix, w_mix, p_soft_mix, w_soft_mix)
+                    else:
+                        loss_pl, pl_ce, pl_dice = weighted_deep_ce_dice(mixed_outputs, y_mix, w_mix)
                 else:
                     if args.train_mode == "strong_only":
                         unlabeled_outputs = student(strong_intensity_augment(x_u_weak, aug_rng), deepsup=True)
@@ -196,11 +241,19 @@ def train(args):
                 if not torch.isfinite(torch.stack([loss_sup, loss_pl, loss])).all():
                     raise FloatingPointError("Nonfinite supervised/pseudo-label/total loss")
                 optimizer.zero_grad(set_to_none=True)
-                if args.diag_interval and (iteration + 1) % args.diag_interval == 0:
+                diagnostic_step = args.diag_interval and (iteration + 1) % args.diag_interval == 0
+                view0_err = math.nan
+                if diagnostic_step:
                     # The hidden GT of the unlabeled images is read only here, after the objective is built.
                     hidden = batch["label"][args.labeled_bs:].to(args.device)
                     probe = dict(iteration=iteration + 1)
-                    if args.train_mode == "strong_bcp":
+                    if debias_mode:
+                        probe.update(boundary_diagnostics(None, p_bar.clamp_min(1e-6).log(), hidden))
+                        if args.eq_views == 1:
+                            view0_err = probe["teacher_err_gt_band"]
+                        else:
+                            view0_err = masked_mean(view0_probs.argmax(dim=1) != hidden, boundary_band(hidden))
+                    elif use_bcp:
                         probe.update(boundary_diagnostics(None, teacher_outputs[-1], hidden))
                     else:
                         # The oracle loss is differentiated for logging and then discarded.
@@ -227,7 +280,8 @@ def train(args):
                 optimizer.step()
                 update_ema(student, teacher, args.ema_decay, iteration)
                 iteration += 1
-                if iteration == 1 or iteration % args.log_interval == 0 or iteration == args.max_iterations:
+                log_step = iteration == 1 or iteration % args.log_interval == 0 or iteration == args.max_iterations
+                if log_step:
                     peak = torch.cuda.max_memory_allocated() / 2**20 if args.device == "cuda" else 0
                     row = dict(iteration=iteration, loss_supervised=loss_sup.item(), ce=ce.item(), dice=dice.item(),
                                loss_pl=loss_pl.item(), pl_ce=pl_ce.item(), pl_dice=pl_dice.item(),
@@ -238,6 +292,10 @@ def train(args):
                     metrics.writerow(row)
                     logging.info("iteration %d: sup=%.6f pl=%.6f weight=%.3f grad=%.4f memory=%.0fMiB", iteration,
                                  row["loss_supervised"], row["loss_pl"], weight, row["gradient_norm"], peak)
+                if debias_mode and (log_step or diagnostic_step):
+                    debias_metrics.writerow(dict(
+                        iteration=iteration, hard_ce=hard_ce.item(), soft_kl=soft_kl.item(),
+                        view0_err_gt_band=view0_err, **{key: value.item() for key, value in debias_stats.items()}))
                 if args.val_interval and iteration >= args.val_start and iteration % args.val_interval == 0:
                     result = dict(evaluate(student, root, args.dataset, args.patch_size, args.device,
                                            include_nsd=False), iteration=iteration)

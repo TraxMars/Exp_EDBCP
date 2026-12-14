@@ -29,6 +29,11 @@ def random_bcp_mask(shape, mix_ratio, generator, device):
     return mask
 
 
+def _labeled_regions(masks):
+    inside = masks.bool()
+    return torch.stack((inside[0], ~inside[1]))
+
+
 def build_bidirectional_mix(x_l, y_l, x_u_weak, y_u_pseudo, u_voxel_weight, mix_ratio, generator):
     """Return mixed images, labels, source weights, and two inside-box masks."""
     if x_l.ndim != 5 or x_l.shape[:2] != (2, 1) or x_u_weak.shape != x_l.shape:
@@ -40,9 +45,16 @@ def build_bidirectional_mix(x_l, y_l, x_u_weak, y_u_pseudo, u_voxel_weight, mix_
         random_bcp_mask(x_l.shape[2:], mix_ratio, generator, x_l.device)
         for _ in range(2)
     ])
-    inside = masks.bool()
-    use_labeled = torch.stack((inside[0], ~inside[1]))
+    use_labeled = _labeled_regions(masks)
     x_mix = torch.where(use_labeled[:, None], x_l, x_u_weak)
     y_mix = torch.where(use_labeled, y_l, y_u_pseudo).long()
     w_mix = torch.where(use_labeled, 1.0, u_voxel_weight.float())
     return x_mix, y_mix, w_mix, masks
+
+
+def apply_mix_soft_targets(p_u_bar, w_u_soft, masks):
+    """Carry U probabilities and weights through the same two copy-paste directions."""
+    use_labeled = _labeled_regions(masks)
+    weights = w_u_soft.detach().float().masked_fill(use_labeled, 0.0)
+    probabilities = p_u_bar.detach().float().masked_fill(use_labeled[:, None], 0.5)
+    return probabilities, weights
