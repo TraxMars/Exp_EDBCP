@@ -1,0 +1,30 @@
+{
+  "LA": {
+    "status": "passed",
+    "gpu": 4,
+    "patch_size": [
+      112,
+      112,
+      80
+    ],
+    "iterations": 3,
+    "peak_memory_mib": 5195.8037109375,
+    "git_commit": "252abb99ba109ac87ad97929679831073876553f",
+    "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step1b_control/smoke_logs_znxnqev3/smoke_LA.log",
+    "output_dir": "/tmp/edbcp_gpu_smoke_t9pdysac/LA"
+  },
+  "Pancreas": {
+    "status": "passed",
+    "gpu": 4,
+    "patch_size": [
+      96,
+      96,
+      96
+    ],
+    "iterations": 3,
+    "peak_memory_mib": 4600.77734375,
+    "git_commit": "252abb99ba109ac87ad97929679831073876553f",
+    "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step1b_control/smoke_logs_znxnqev3/smoke_Pancreas.log",
+    "output_dir": "/tmp/edbcp_gpu_smoke_t9pdysac/Pancreas"
+  }
+}

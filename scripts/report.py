@@ -1,7 +1,7 @@
 """Summarize multi-seed runs: <root>/seed_<s>/<run>/ -> one Markdown report.
 
   python scripts/report.py --root Results_baseline_pl --output summary/baseline_seeds.md
-Dice and JC are percentages, HD95 and ASD voxels, all with 2 decimals (DuCiSC's table format).
+Dice, JC and NSD are percentages, HD95 and ASD voxels, all with 2 decimals.
 Rows of validation_metrics.jsonl / *.csv repeated after a resume are de-duplicated by iteration
 (the last one wins).
 """
@@ -20,7 +20,16 @@ COLUMNS = [  # (key, header, scale): scale 100 shows a percentage
     ("val_hd95_10k15k", "val HD95 med", 1), ("val_asd_10k15k", "val ASD med", 1),
     ("test_dice", "test Dice", 100), ("test_jc", "test JC", 100), ("test_hd95", "test HD95", 1),
     ("test_asd", "test ASD", 1), ("test_worst_dice", "worst-case Dice", 100),
-    ("test_empty", "empty pred.", None), ("nms1_dice", "nms1 Dice", 100), ("nms1_hd95", "nms1 HD95", 1)]
+    ("test_empty", "empty pred.", None), ("nms1_dice", "nms1 Dice", 100), ("nms1_hd95", "nms1 HD95", 1),
+    ("test_nsd_2", "test NSD@2", 100), ("nms1_nsd_2", "nms1 NSD@2", 100)]
+ENDPOINTS = ("final_student", "final_teacher")
+ENDPOINT_METRICS = (("dice", "Dice", 100), ("hd95", "HD95", 1),
+                    ("asd", "ASD", 1), ("nsd_2", "NSD@2", 100))
+for endpoint in ENDPOINTS:
+    label = endpoint.replace("_", " ")
+    COLUMNS.extend((f"{endpoint}_nms0_{key}", f"{label} nms0 {header}", scale)
+                   for key, header, scale in ENDPOINT_METRICS)
+    COLUMNS.append((f"{endpoint}_nms1_dice", f"{label} nms1 Dice", 100))
 PHASES = ((0, 2000), (2000, 6000), (6000, 10000), (10000, 15000))   # (start, end] iterations
 
 
@@ -63,9 +72,18 @@ def run_metrics(run):
         test = json.loads((run / "test_metrics.json").read_text())
         row.update(test_dice=test["dice"], test_jc=test["jc"], test_hd95=test["hd95"], test_asd=test["asd"],
                    test_worst_dice=min(case["dice"] for case in test["per_case"]),
-                   test_empty=test.get("empty_prediction_cases"))
+                   test_empty=test.get("empty_prediction_cases"), test_nsd_2=test.get("nsd_2"))
         if "nms1" in test:
-            row.update(nms1_dice=test["nms1"]["dice"], nms1_hd95=test["nms1"]["hd95"])
+            nms1 = test["nms1"]
+            row.update(nms1_dice=nms1.get("dice"), nms1_hd95=nms1.get("hd95"), nms1_nsd_2=nms1.get("nsd_2"))
+    for endpoint in ENDPOINTS:
+        path = run / f"{endpoint}_test_metrics.json"
+        if path.is_file():
+            test = json.loads(path.read_text())
+            nms0 = test.get("nms0", {})
+            for key, _, _ in ENDPOINT_METRICS:
+                row[f"{endpoint}_nms0_{key}"] = nms0.get(key)
+            row[f"{endpoint}_nms1_dice"] = test.get("nms1", {}).get("dice")
     training = read_csv(run / "training_metrics.csv")
     row["last_iteration"] = int(training[-1]["iteration"]) if training else 0
     return row
@@ -129,7 +147,7 @@ def main():
     if not runs:
         raise SystemExit(f"No runs under {root}")
     lines = [f"# Multi-seed summary: `{root}`", "",
-             "Dice / JC in %, HD95 / ASD in voxels. Test metrics follow DuCiSC (an empty prediction scores 0 and",
+             "Dice / JC / NSD@2 in %, HD95 / ASD in voxels. Test metrics follow DuCiSC (an empty prediction scores 0 and",
              "counts in the mean); nms1 = largest connected component. Validation medians use 10000 ≤ iteration ≤",
              "15000; worst-case Dice is the lowest per-case test Dice; sd is the sample standard deviation across seeds.",
              ""]
