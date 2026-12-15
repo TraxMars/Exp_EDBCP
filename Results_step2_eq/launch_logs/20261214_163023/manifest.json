@@ -1,0 +1,34 @@
+[
+  {
+    "dataset": "Pancreas",
+    "seed": 42,
+    "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step2_eq/seed_42/Pancreas_6l",
+    "command": [
+      "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+      "-u",
+      "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step2b_control/checkout/code/train.py",
+      "--dataset",
+      "Pancreas",
+      "--labelnum",
+      "6",
+      "--seed",
+      "42",
+      "--output_dir",
+      "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step2_eq/seed_42/Pancreas_6l",
+      "--data_root",
+      "/aita_data/home/aita_duanxuelong/Dataset",
+      "--train_mode",
+      "strong_bcp_eq",
+      "--eq_views",
+      "4",
+      "--conf_thresh",
+      "0.85",
+      "--disagree_gamma",
+      "10.0"
+    ],
+    "gpu": 2,
+    "pid": 1723864,
+    "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step2_eq/launch_logs/20261214_163023/seed_42_Pancreas.log",
+    "started_at": "2026-12-14T16:30:23"
+  }
+]
