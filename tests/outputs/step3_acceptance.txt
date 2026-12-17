@@ -1,0 +1,32 @@
+Exp_EDBCP Step 3 acceptance
+
+SSL29 | /aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python | torch 2.9.1+cu126
+
+1. PASS Step 1 regression
+Step 1 acceptance 6/6 PASS. VNet SHA256 e1a657b0cb1bc3b539872d1ddce0abffe7b33a36571070f27daa8afc1eb92b7a.
+
+2. PASS ID views, BN and RNG
+Clean View 0 and three intensity-only views matched bitwise. JSD 0 / 0.858559. 29 BN layers committed once, caller RNG preserved.
+
+3. PASS 3D integral sums
+All 336 windows matched brute-force double sums, max absolute error 0.
+
+4. PASS Guided BCP
+Cross-coordinate images, labels and weights matched bitwise. Empty fallback and RNG passed. guided_l_fg_cov=1.0000, guided_u_dst_jsd_ratio=7.5785, guided_u_src_fg_cov=0.6857, guided_u_src_jsd_ratio=0.0318
+
+5. PASS Hidden GT isolation
+Both modes matched losses, gradients and updated weights for all 124 parameter tensors.
+
+6. PASS CPU resume and reporting
+Both modes resumed at 2→4 with bitwise aug_rng restoration, three NSD reports and phase tables each.
+
+CPU result: 6/6 PASS
+
+7. PASS Three full-size guided CUDA steps per dataset
+LA 112×112×80, GPU 6: peak 5190.8 MiB, step times 8.174, 0.363, 0.392 s (labeled forward through EMA).
+disagreement_mean=0.045005, band_disagreement_mean=0.045147, guided_l_fg_cov=0.854188, guided_u_dst_jsd_ratio=1.317594, guided_u_src_fg_cov=0.317261, guided_u_src_jsd_ratio=0.813979
+Pancreas 96×96×96, GPU 5: peak 4593.5 MiB, step times 1.725, 0.622, 0.420 s (labeled forward through EMA).
+disagreement_mean=0.043076, band_disagreement_mean=0.043206, guided_l_fg_cov=0.900865, guided_u_dst_jsd_ratio=1.238773, guided_u_src_fg_cov=0.304805, guided_u_src_jsd_ratio=0.948929
+CPU/CUDA RNG, checkpoint, finite losses/gradients and all ID log fields verified.
+
+Result: 7/7 PASS

@@ -1,4 +1,5 @@
 """Flip-aligned Teacher consensus and reliability gates for unlabeled voxels."""
+from contextlib import contextmanager
 import hashlib
 import math
 
@@ -17,30 +18,58 @@ def normalized_entropy(probabilities):
     return entropy.clamp(0.0, 1.0)
 
 
-def _teacher_view(teacher, image, dims, seed, iteration, index):
-    digest = hashlib.blake2b(f"edbcp-eq:{seed}:{iteration}:{index}".encode(), digest_size=8).digest()
+@contextmanager
+def _view_rng(device, family, seed, iteration, index):
+    digest = hashlib.blake2b(f"edbcp-{family}:{seed}:{iteration}:{index}".encode(), digest_size=8).digest()
     local_seed = int.from_bytes(digest, "little") % (2**63 - 1)
-    device = image.device
     with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
         # Seed only the generators fork_rng saves. torch.manual_seed also seeds other devices.
         torch.random.default_generator.manual_seed(local_seed)
         if device.type == "cuda":
             with torch.cuda.device(device):
                 torch.cuda.manual_seed(local_seed)
-        if dims:
-            logits = teacher(image.flip(dims), deepsup=False).flip(dims)
-        else:
-            logits = teacher(image, deepsup=False)
-        return F.softmax(logits.float(), dim=1)
+        yield
 
 
 @torch.no_grad()
 def equivariant_teacher_predict(teacher, x_u_weak, num_views, seed, iteration):
     """Return consensus, hard labels, flip JSD, entropy, and the original-view probabilities."""
+    def predict(index):
+        dims = VIEWS[index]
+        with _view_rng(x_u_weak.device, "eq", seed, iteration, index):
+            if dims:
+                logits = teacher(x_u_weak.flip(dims), deepsup=False).flip(dims)
+            else:
+                logits = teacher(x_u_weak, deepsup=False)
+            return F.softmax(logits.float(), dim=1)
+
+    return _consensus(teacher, num_views, predict)
+
+
+@torch.no_grad()
+def id_teacher_predict(teacher, x_u_weak, num_views, seed, iteration, contrast_jitter=0.1,
+                       offset_jitter=0.05, noise_std=0.03):
+    """Keep spatial coordinates fixed across clean and mildly jittered Teacher views."""
+    def predict(index):
+        with _view_rng(x_u_weak.device, "id", seed, iteration, index):
+            image = x_u_weak
+            if index:
+                draws = torch.rand((3, image.shape[0], 1, 1, 1, 1), device=image.device, dtype=image.dtype)
+                scale = 1 + (2 * draws[0] - 1) * contrast_jitter
+                shift = (2 * draws[1] - 1) * offset_jitter
+                sigma = draws[2] * noise_std
+                image = image * scale + shift + torch.randn_like(image) * sigma
+            return F.softmax(teacher(image, deepsup=False).float(), dim=1)
+
+    return _consensus(teacher, num_views, predict)
+
+
+def _consensus(teacher, num_views, predict):
+    """Commit only the clean view's BN statistics and average aligned probability deltas."""
     if num_views not in (1, 4):
         raise ValueError("num_views must be 1 or 4")
     teacher.train()
-    view0 = _teacher_view(teacher, x_u_weak, VIEWS[0], seed, iteration, 0)
+    view0 = predict(0)
     entropy0 = normalized_entropy(view0)
     if num_views == 1:
         return view0, view0.argmax(dim=1), torch.zeros_like(entropy0), entropy0, view0
@@ -57,9 +86,9 @@ def equivariant_teacher_predict(teacher, x_u_weak, num_views, seed, iteration):
     # Average differences from View 0 to make identical views yield exactly zero JSD.
     prob_delta, entropy_delta = torch.zeros_like(view0), torch.zeros_like(entropy0)
     try:
-        for index, dims in enumerate(VIEWS[1:], start=1):
+        for index in range(1, num_views):
             restore_bn()
-            probabilities = _teacher_view(teacher, x_u_weak, dims, seed, iteration, index)
+            probabilities = predict(index)
             prob_delta.add_(probabilities - view0)
             entropy_delta.add_(normalized_entropy(probabilities) - entropy0)
     finally:

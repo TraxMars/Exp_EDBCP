@@ -1,0 +1,184 @@
+{
+  "updated_at": "2026-12-16T05:25:32+08:00",
+  "phase": "complete",
+  "commit": "c9b20fa9415a3dd27bf455af8ad16d4c9787b5ed",
+  "checkout": "/aita_data/home/aita_duanxuelong/Exp_EDBCP",
+  "hostname": "gpu04.aita.cute.ac.cn",
+  "controller_pid": 790951,
+  "memory_mib": 9000,
+  "free_mib": null,
+  "jobs": [
+    {
+      "variant": "id4_rand",
+      "dataset": "LA",
+      "labels": 8,
+      "root": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand",
+      "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/LA_8l",
+      "status": "complete",
+      "iteration": 15000,
+      "attempts": [
+        {
+          "dataset": "LA",
+          "seed": 42,
+          "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/LA_8l",
+          "command": [
+            "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+            "-u",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/code/train.py",
+            "--dataset",
+            "LA",
+            "--labelnum",
+            "8",
+            "--seed",
+            "42",
+            "--output_dir",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/LA_8l",
+            "--data_root",
+            "/aita_data/home/aita_duanxuelong/Dataset",
+            "--train_mode",
+            "strong_bcp_id4",
+            "--id_views",
+            "4"
+          ],
+          "gpu": 2,
+          "pid": 895993,
+          "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/launch_logs/20261215_220909/seed_42_LA.log",
+          "started_at": "2026-12-15T22:09:09",
+          "manifest": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/launch_logs/20261215_220909/manifest.json",
+          "free_mib_before_launch": 10733,
+          "ended_at": "2026-12-16T01:00:45+08:00",
+          "last_logged_step": 15000
+        }
+      ]
+    },
+    {
+      "variant": "id4_rand",
+      "dataset": "Pancreas",
+      "labels": 6,
+      "root": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand",
+      "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/Pancreas_6l",
+      "status": "complete",
+      "iteration": 15000,
+      "attempts": [
+        {
+          "dataset": "Pancreas",
+          "seed": 42,
+          "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/Pancreas_6l",
+          "command": [
+            "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+            "-u",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/code/train.py",
+            "--dataset",
+            "Pancreas",
+            "--labelnum",
+            "6",
+            "--seed",
+            "42",
+            "--output_dir",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/seed_42/Pancreas_6l",
+            "--data_root",
+            "/aita_data/home/aita_duanxuelong/Dataset",
+            "--train_mode",
+            "strong_bcp_id4",
+            "--id_views",
+            "4"
+          ],
+          "gpu": 4,
+          "pid": 1167924,
+          "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/launch_logs/20261215_225056/seed_42_Pancreas.log",
+          "started_at": "2026-12-15T22:50:56",
+          "manifest": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_rand/launch_logs/20261215_225056/manifest.json",
+          "free_mib_before_launch": 10609,
+          "ended_at": "2026-12-16T05:25:30+08:00",
+          "last_logged_step": 15000
+        }
+      ]
+    },
+    {
+      "variant": "id4_guided",
+      "dataset": "LA",
+      "labels": 8,
+      "root": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided",
+      "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/LA_8l",
+      "status": "complete",
+      "iteration": 15000,
+      "attempts": [
+        {
+          "dataset": "LA",
+          "seed": 42,
+          "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/LA_8l",
+          "command": [
+            "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+            "-u",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/code/train.py",
+            "--dataset",
+            "LA",
+            "--labelnum",
+            "8",
+            "--seed",
+            "42",
+            "--output_dir",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/LA_8l",
+            "--data_root",
+            "/aita_data/home/aita_duanxuelong/Dataset",
+            "--train_mode",
+            "strong_edbcp_id4",
+            "--id_views",
+            "4"
+          ],
+          "gpu": 5,
+          "pid": 1287239,
+          "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/launch_logs/20261215_231033/seed_42_LA.log",
+          "started_at": "2026-12-15T23:10:33",
+          "manifest": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/launch_logs/20261215_231033/manifest.json",
+          "free_mib_before_launch": 14150,
+          "ended_at": "2026-12-16T03:07:05+08:00",
+          "last_logged_step": 15000
+        }
+      ]
+    },
+    {
+      "variant": "id4_guided",
+      "dataset": "Pancreas",
+      "labels": 6,
+      "root": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided",
+      "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/Pancreas_6l",
+      "status": "complete",
+      "iteration": 15000,
+      "attempts": [
+        {
+          "dataset": "Pancreas",
+          "seed": 42,
+          "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/Pancreas_6l",
+          "command": [
+            "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+            "-u",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/code/train.py",
+            "--dataset",
+            "Pancreas",
+            "--labelnum",
+            "6",
+            "--seed",
+            "42",
+            "--output_dir",
+            "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/seed_42/Pancreas_6l",
+            "--data_root",
+            "/aita_data/home/aita_duanxuelong/Dataset",
+            "--train_mode",
+            "strong_edbcp_id4",
+            "--id_views",
+            "4"
+          ],
+          "gpu": 6,
+          "pid": 1633918,
+          "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/launch_logs/20261216_000431/seed_42_Pancreas.log",
+          "started_at": "2026-12-16T00:04:31",
+          "manifest": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step3_id4_guided/launch_logs/20261216_000431/manifest.json",
+          "free_mib_before_launch": 12887,
+          "ended_at": "2026-12-16T05:16:27+08:00",
+          "last_logged_step": 15000
+        }
+      ]
+    }
+  ]
+}
