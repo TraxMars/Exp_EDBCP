@@ -149,3 +149,10 @@ def mix_box_stats(y_l, y_u_pseudo, disagreement, boxes):
                 guided_u_dst_jsd_ratio=disagreement[0][u_dst].mean() / disagreement[0].mean(),
                 guided_u_src_fg_cov=pseudo_fg[u_src].sum() / pseudo_fg.sum(),
                 guided_u_src_jsd_ratio=disagreement[1][u_src].mean() / disagreement[1].mean())
+
+
+def mix_soft_targets(y_l, p_u_bar, masks):
+    """Keep exact labels on labeled regions and detached consensus elsewhere."""
+    use_labeled = _labeled_regions(masks)
+    y_l_onehot = F.one_hot(y_l.long(), num_classes=p_u_bar.shape[1]).movedim(-1, 1).float()
+    return torch.where(use_labeled[:, None], y_l_onehot, p_u_bar.detach().float())

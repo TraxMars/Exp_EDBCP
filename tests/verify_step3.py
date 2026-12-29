@@ -152,19 +152,22 @@ def guided_check(_work):
             + ", ".join(f"{key}={float(value):.4f}" for key, value in stats.items()))
 
 
-def isolation(work):
+LEGACY_MODES = ("strong_bcp_id4", "strong_edbcp_id4")
+
+
+def isolation(work, modes=LEGACY_MODES):
     assert len(list(train.VNetDS().parameters())) == 124
-    with mock.patch.object(step1, "MODES", train.ID_MODES):
+    with mock.patch.object(step1, "MODES", modes):
         return step1.hidden_gt_isolation(work)
 
 
-def resume(work):
+def resume(work, modes=LEGACY_MODES):
     class Pause(Exception):
         pass
 
     make_la(work / "data", 16)
     replace = Path.replace
-    for mode in train.ID_MODES:
+    for mode in modes:
         root = work / mode
         output = root / "seed_42" / "LA_8l"
         path = output / "last_checkpoint.pth"
@@ -195,7 +198,7 @@ def resume(work):
         saved = checkpoint["aug_rng"]
         del checkpoint
         entry, end = [], []
-        method = "build_bidirectional_mix" if mode == "strong_bcp_id4" else "build_guided_bidirectional_mix"
+        method = "build_bidirectional_mix" if mode != "strong_edbcp_id4" else "build_guided_bidirectional_mix"
         mix = getattr(train, method)
         augment = train.strong_intensity_augment
 
@@ -211,11 +214,12 @@ def resume(work):
         with mock.patch.object(train, method, record_mix), mock.patch.object(train, "strong_intensity_augment", record_augment):
             training(["--dataset", "LA", "--output_dir", str(output), "--resume", str(path)])
         final = load_checkpoint(path)
-        assert final["iteration"] == 4 and len(entry) == len(end) == 2
+        branches = 2 if mode == "strong_bcp_id4_dual" else 1
+        assert final["iteration"] == 4 and len(entry) == len(end) == 2 * branches
         assert_bits_equal(entry[0], saved)
-        assert_bits_equal(entry[1], end[0])
-        assert_bits_equal(final["aug_rng"], end[1])
-        assert not torch.equal(saved, end[1])
+        assert_bits_equal(entry[branches], end[branches - 1])
+        assert_bits_equal(final["aug_rng"], end[-1])
+        assert not torch.equal(saved, end[-1])
         assert all(final["config"]["args"][key] == value for key, value in options.items())
         del final
         for name in ("training_metrics.csv", "diagnostics.csv", "debias_metrics.csv"):
@@ -234,7 +238,7 @@ def resume(work):
     return "Both modes resumed at 2→4 with bitwise aug_rng restoration, three NSD reports and phase tables each."
 
 
-def gpu_case(dataset):
+def gpu_case(dataset, mode="strong_edbcp_id4", tmp_root="/tmp"):
     class Done(Exception):
         pass
 
@@ -270,7 +274,7 @@ def gpu_case(dataset):
         defined.append((bool(y_l[0].any()), bool(pseudo[1].any()), bool(train.boundary_band(pseudo).any())))
         return mix_box_stats(y_l, pseudo, jsd, boxes)
 
-    with tempfile.TemporaryDirectory(prefix="edbcp_step3_", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="edbcp_step3_", dir=tmp_root) as tmp:
         output = Path(tmp) / "run"
         checkpoint = output / "last_checkpoint.pth"
 
@@ -281,7 +285,7 @@ def gpu_case(dataset):
             return result
 
         args = ["--dataset", dataset, "--device", "cuda", "--output_dir", str(output),
-                "--train_mode", "strong_edbcp_id4", "--id_views", "4", "--warmup_iterations", "1",
+                "--train_mode", mode, "--id_views", "4", "--warmup_iterations", "1",
                 "--max_iterations", "3", "--diag_interval", "1", "--log_interval", "1",
                 "--val_interval", "0", "--checkpoint_interval", "3"]
         with mock.patch.object(train.VNetDS, "forward", forward), mock.patch.object(Path, "replace", stop), \

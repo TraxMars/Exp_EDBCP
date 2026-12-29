@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 from pathlib import Path
 import struct
@@ -64,7 +65,15 @@ def run_args(data, output, size, steps, warmup=2, labeled=4):
 def training(arguments):
     captured = io.StringIO()
     with mock.patch.object(sys, "argv", ["train.py", *arguments]), contextlib.redirect_stdout(captured):
-        train.train(train.arguments())
+        try:
+            train.train(train.arguments())
+        finally:
+            # Release training logs before deleting temporary directories on NFS.
+            root = logging.getLogger()
+            for handler in root.handlers[:]:
+                if isinstance(handler, logging.FileHandler):
+                    root.removeHandler(handler)
+                    handler.close()
 
 
 def rows(path):

@@ -1,0 +1,26 @@
+[
+  {
+    "dataset": "LA",
+    "seed": 42,
+    "output_dir": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step4_id4_dual_bcp/seed_42/LA_8l",
+    "command": [
+      "/aita_data/home/aita_duanxuelong/.conda/envs/SSL29/bin/python",
+      "-u",
+      "/aita_data/home/aita_duanxuelong/Exp_EDBCP/code/train.py",
+      "--dataset",
+      "LA",
+      "--labelnum",
+      "8",
+      "--seed",
+      "42",
+      "--output_dir",
+      "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step4_id4_dual_bcp/seed_42/LA_8l",
+      "--resume",
+      "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step4_id4_dual_bcp/seed_42/LA_8l/last_checkpoint.pth"
+    ],
+    "gpu": 2,
+    "pid": 1567884,
+    "log": "/aita_data/home/aita_duanxuelong/Exp_EDBCP/Results_step4_id4_dual_bcp/launch_logs/20261218_223325/seed_42_LA.log",
+    "started_at": "2026-12-18T22:33:25"
+  }
+]

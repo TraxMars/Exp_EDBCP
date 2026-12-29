@@ -52,8 +52,12 @@ def main():
     parser.add_argument("--poll_seconds", type=float, default=60)
     parser.add_argument("--settle_seconds", type=float, default=120,
                         help="Wait after a start so the run reaches its peak memory before the next placement")
+    parser.add_argument("--resume_existing", action="store_true",
+                        help="Resume one existing run from its last_checkpoint.pth")
     parser.add_argument("--dry_run", action="store_true")
     args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    if args.resume_existing and (len(args.datasets) != 1 or len(args.seeds) != 1 or extra):
+        parser.error("Resume requires exactly one dataset and seed, with no training overrides")
     head = check_traceable()
     print(f"code: {head} (clean)", flush=True)
     root = (args.output_root if args.output_root.is_absolute() else PROJECT / args.output_root).resolve()
@@ -61,7 +65,12 @@ def main():
     for seed in args.seeds:
         for dataset in args.datasets:
             output = root / f"seed_{seed}" / f"{dataset}_{LABELS[dataset]}l"
-            if output.exists():
+            if args.resume_existing:
+                checkpoint = output / "last_checkpoint.pth"
+                if not checkpoint.is_file():
+                    raise FileNotFoundError(checkpoint)
+                extra = ["--resume", str(checkpoint)]
+            elif output.exists():
                 raise FileExistsError(f"Refusing to overwrite {output}")
             jobs.append(dict(dataset=dataset, seed=seed, output_dir=str(output), command=[
                 sys.executable, "-u", str(PROJECT / "code/train.py"), "--dataset", dataset,

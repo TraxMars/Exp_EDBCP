@@ -28,14 +28,14 @@ from equivariant import compute_debias_weights, equivariant_teacher_predict, id_
 from evaluate import ducisc_line, evaluate
 from networks import VNetDS
 from objectives import (pseudo_label_consistency, supervised_loss, update_ema, weighted_deep_ce_dice,
-                        weighted_deep_ce_kl_dice)
-from perturb_mix import (DEFAULT_MIX_RATIO, apply_mix_soft_targets, boxes_from_masks, build_bidirectional_mix,
+                        weighted_deep_ce_kl_dice, weighted_deep_soft_ce_dice)
+from perturb_mix import (DEFAULT_MIX_RATIO, mix_soft_targets, apply_mix_soft_targets, boxes_from_masks, build_bidirectional_mix,
                          build_guided_bidirectional_mix, mix_box_stats, strong_intensity_augment)
 
 
 PROJECT = Path(__file__).resolve().parents[1]
 DEBIAS_MODES = {"strong_bcp_eq": "dual_gate", "strong_bcp_ent": "entropy"}
-ID_MODES = ("strong_bcp_id4", "strong_edbcp_id4")
+ID_MODES = ("strong_bcp_id4", "strong_edbcp_id4", "strong_bcp_id4_soft", "strong_bcp_id4_dual")
 ID_DEFAULTS = dict(id_views=4, id_contrast=0.1, id_offset=0.05, id_noise=0.03)
 ID_FIELDS = ("iteration", "disagreement_mean", "entropy_mean", "band_disagreement_mean", "view0_err_gt_band",
              "guided_l_fg_cov", "guided_u_dst_jsd_ratio", "guided_u_src_fg_cov", "guided_u_src_jsd_ratio")
@@ -264,10 +264,22 @@ def train(args):
                             x_l, labels, x_u_weak, y_u_pseudo, u_weight, args.mix_ratio, aug_rng)
                     if debias_mode:
                         p_soft_mix, w_soft_mix = apply_mix_soft_targets(p_bar, w_soft, masks)
+                    elif args.train_mode == "strong_bcp_id4_soft":
+                        p_mix = mix_soft_targets(labels, p_bar, masks)
+                    elif args.train_mode == "strong_bcp_id4_dual":
+                        x2, y2, w2, _ = build_bidirectional_mix(
+                            x_l, labels, x_u_weak, y_u_pseudo, u_weight, args.mix_ratio, aug_rng)
                     mixed_outputs = student(strong_intensity_augment(x_mix, aug_rng), deepsup=True)
                     if debias_mode:
                         loss_pl, pl_ce, pl_dice, hard_ce, soft_kl = weighted_deep_ce_kl_dice(
                             mixed_outputs, y_mix, w_mix, p_soft_mix, w_soft_mix)
+                    elif args.train_mode == "strong_bcp_id4_soft":
+                        loss_pl, pl_ce, pl_dice = weighted_deep_soft_ce_dice(mixed_outputs, p_mix, w_mix)
+                    elif args.train_mode == "strong_bcp_id4_dual":
+                        out2 = student(strong_intensity_augment(x2, aug_rng), deepsup=True)
+                        first = weighted_deep_ce_dice(mixed_outputs, y_mix, w_mix)
+                        second = weighted_deep_ce_dice(out2, y2, w2)
+                        loss_pl, pl_ce, pl_dice = ((a + b) / 2 for a, b in zip(first, second, strict=True))
                     else:
                         loss_pl, pl_ce, pl_dice = weighted_deep_ce_dice(mixed_outputs, y_mix, w_mix)
                 else:

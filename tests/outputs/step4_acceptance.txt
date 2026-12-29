@@ -1,0 +1,15 @@
+Exp_EDBCP Step 4 acceptance
+1. PASS Step 1 acceptance 6/6 PASS. VNet SHA256 e1a657b0cb1bc3b539872d1ddce0abffe7b33a36571070f27daa8afc1eb92b7a.
+2. PASS Dice=0, max CE/Dice gradients=[1.9473898760224984e-07, 1.5572348388559476e-07], masked change and zero-weight outputs=0.
+3. PASS Exact labeled one-hot and detached Teacher probabilities, normalized channels.
+4. PASS One consensus call, distinct masks and strong inputs, Student batch sizes 2/2/2.
+5. PASS Both modes matched losses, gradients and updated weights for all 124 parameter tensors.
+6. PASS Both modes resumed at 2→4 with bitwise aug_rng restoration, three NSD reports and phase tables each.
+CPU result: 6/6 PASS
+7. PASS Full-size CUDA smoke, warmup=1
+strong_bcp_id4_soft LA 112×112×80, GPU 0: peak 5264.9 MiB, step times 16.336, 1.027, 0.294 s (labeled forward through EMA).
+strong_bcp_id4_soft Pancreas 96×96×96, GPU 0: peak 4660.1 MiB, step times 3.323, 0.507, 0.301 s (labeled forward through EMA).
+strong_bcp_id4_dual LA 112×112×80, GPU 0: peak 8524.3 MiB, step times 13.811, 0.390, 0.599 s (labeled forward through EMA).
+strong_bcp_id4_dual Pancreas 96×96×96, GPU 0: peak 7551.9 MiB, step times 2.491, 0.604, 0.347 s (labeled forward through EMA).
+Finite losses/gradients, CPU/CUDA RNG isolation and checkpoint verified.
+Result: 7/7 PASS

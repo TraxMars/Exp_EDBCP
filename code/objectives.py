@@ -97,3 +97,24 @@ def update_ema(student, teacher, decay, global_step):
     for teacher_parameter, student_parameter in zip(teacher.parameters(), student.parameters()):
         teacher_parameter.mul_(decay).add_(student_parameter, alpha=1 - decay)
     # Teacher BN buffers follow its own train-mode forward (DuCiSC policy); only parameters use EMA.
+
+
+def weighted_deep_soft_ce_dice(outputs, full_soft_targets, full_weights):
+    """Pool weighted probability mass before computing soft CE and squared Dice."""
+    weights = full_weights[:, None].float().clamp_min(0)
+    weighted_targets = full_soft_targets.detach().float() * weights
+    ce_terms, dice_terms = [], []
+    for output in outputs:
+        size = output.shape[2:]
+        weighted_p = F.interpolate(weighted_targets, size=size, mode="area")
+        weight = F.interpolate(weights, size=size, mode="area")[:, 0]
+        log_p = F.log_softmax(output.float(), dim=1)
+        ce_voxels = -(weighted_p * log_p).sum(dim=1)
+        ce_terms.append(ce_voxels.sum() / (weight.sum() + 1e-8))
+        p_fg = log_p[:, 1].exp()
+        t_fg = torch.where(weight > 0, weighted_p[:, 1] / weight.clamp_min(1e-12), torch.zeros_like(weight))
+        intersection = 2.0 * (weight * t_fg * p_fg).sum() + 1e-8
+        denominator = (weight * (p_fg.square() + t_fg.square())).sum() + 1e-8
+        dice_terms.append(1.0 - intersection / denominator)
+    ce, dice = torch.stack(ce_terms).mean(), torch.stack(dice_terms).mean()
+    return (ce + dice) / 2, ce, dice
